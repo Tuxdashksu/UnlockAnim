@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.tuxdash.unlockanim" android:versionCode="15" android:versionName="3.1">
+  <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
+  <permission android:name="com.tuxdash.unlockanim.CONFIG" android:protectionLevel="signature"/>
+  <uses-permission android:name="com.tuxdash.unlockanim.CONFIG"/>
+  <application android:label="Unlock Anim" android:icon="@mipmap/ic">
+    <activity android:name=".SettingsActivity" android:exported="true" android:theme="@android:style/Theme.DeviceDefault">
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="de.robv.android.xposed.category.MODULE_SETTINGS"/></intent-filter>
+    </activity>
+    <meta-data android:name="xposedmodule" android:value="true"/>
+    <meta-data android:name="xposeddescription" android:value="Cascade icon animation on unlock for Trebuchet"/>
+    <meta-data android:name="xposedminversion" android:value="82"/>
+    <meta-data android:name="xposedscope" android:resource="@array/scope"/>
+  </application>
+</manifest>
