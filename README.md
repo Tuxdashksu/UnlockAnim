@@ -12,7 +12,7 @@ An LSPosed module that animates home screen icons on unlock in the LineageOS lau
 
 ## Requirements
 
-- Android 8.0+ according to the manifest, but only tested on LineageOS 24 (Redmi Note 14 4G, `tanzanite`)
+- Android 8.0+ according to the manifest, but only tested on LineageOS 24 (Redmi Note 14 4G, `tanzanite`) and LineageOS 22.2 (Pixel 3a, `sargo`)
 - Root and LSPosed / Vector
 
 ## Installation
