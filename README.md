@@ -40,4 +40,3 @@ The result is `build/UnlockAnim.apk`.
 ## Troubleshooting
 
 Look for `UnlockAnim` lines in the LSPosed logs to see whether the module loaded and the hooks were installed. If SystemUI starts crashing, disable the module in LSPosed.
-Check https://t.me/tuxdashksuprjkt/539 for preview
