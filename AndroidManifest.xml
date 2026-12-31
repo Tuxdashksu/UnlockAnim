@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.tuxdash.unlockanim" android:versionCode="15" android:versionName="3.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.tuxdash.unlockanim" android:versionCode="17" android:versionName="1.0.0">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
   <permission android:name="com.tuxdash.unlockanim.CONFIG" android:protectionLevel="signature"/>
   <uses-permission android:name="com.tuxdash.unlockanim.CONFIG"/>
   <application android:label="Unlock Anim" android:icon="@mipmap/ic">
-    <activity android:name=".SettingsActivity" android:exported="true" android:theme="@android:style/Theme.DeviceDefault">
+    <activity android:name=".SettingsActivity" android:exported="true" android:theme="@style/App">
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
       <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="de.robv.android.xposed.category.MODULE_SETTINGS"/></intent-filter>
     </activity>

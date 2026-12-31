@@ -14,12 +14,11 @@ import android.view.*;
 import android.view.animation.*;
 import de.robv.android.xposed.*;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.List;
 
 public class Hook implements IXposedHookLoadPackage {
-    static final long DURATION = 520, HIDE_DELAY = 1200;
-    static final float ROW_DELAY = 55f, FADE = 120f;
-    static final float START_SCALE = 0.45f, PULL = 0.65f;
+    static final long HIDE_DELAY = 1200;
     private ValueAnimator anim;
 
     private Activity launcher;
@@ -34,7 +33,7 @@ public class Hook implements IXposedHookLoadPackage {
             return;
         }
         if (!"com.android.launcher3".equals(p.packageName)) return;
-        XposedBridge.log("UnlockAnim 3.1 loaded");
+        XposedBridge.log("UnlockAnim 1.0.0 loaded");
         // Instrumentation is called by the framework, so this can't be inlined into app code
         XposedBridge.hookAllMethods(Instrumentation.class, "callApplicationOnCreate", new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam m) {
@@ -69,7 +68,7 @@ public class Hook implements IXposedHookLoadPackage {
                     try {
                         Context c = (Context) Class.forName("android.app.ActivityThread")
                                 .getMethod("currentApplication").invoke(null);
-                        c.sendBroadcast(new Intent(GOING).setPackage("com.android.launcher3").putExtra("delay", delayMs).putExtra("style", style)
+                        c.sendBroadcast(new Intent(GOING).setPackage("com.android.launcher3").putExtra("delay", delayMs).putExtra("cfg", cfg)
                                 .addFlags(Intent.FLAG_RECEIVER_FOREGROUND));
                         XposedBridge.log("UnlockAnim goingAway sent");
                     } catch (Throwable t) {
@@ -86,7 +85,7 @@ public class Hook implements IXposedHookLoadPackage {
     static volatile boolean hideRipple = true;
     static volatile int delayMs = 150;
     private long holdUntil;
-    static volatile int style = 0; // SystemUI and launcher copy: 0 = signature, 1 = Pixel, 2 = iOS
+    static volatile String cfg; // encoded Config; SystemUI and the launcher each keep a copy
 
     // runs in SystemUI: keeps the switch state from the module's settings screen
     private static void listenConfig() {
@@ -101,13 +100,13 @@ public class Hook implements IXposedHookLoadPackage {
                     final SharedPreferences prefs = dp.getSharedPreferences("unlockanim", Context.MODE_PRIVATE);
                     hideRipple = prefs.getBoolean("hide_ripple", true);
                     delayMs = prefs.getInt("delay", 150);
-                    style = prefs.getInt("style", 0);
+                    cfg = prefs.getString("cfg", "style=" + prefs.getInt("style", 0));
                     BroadcastReceiver r = new BroadcastReceiver() {
                         @Override public void onReceive(Context c, Intent i) {
                             hideRipple = i.getBooleanExtra("hide_ripple", true);
                             delayMs = i.getIntExtra("delay", 150);
-                            style = i.getIntExtra("style", 0);
-                            prefs.edit().putBoolean("hide_ripple", hideRipple).putInt("delay", delayMs).putInt("style", style).apply();
+                            cfg = i.getStringExtra("cfg");
+                            prefs.edit().putBoolean("hide_ripple", hideRipple).putInt("delay", delayMs).putString("cfg", cfg).apply();
                             XposedBridge.log("UnlockAnim hideRipple=" + hideRipple);
                         }
                     };
@@ -141,7 +140,8 @@ public class Hook implements IXposedHookLoadPackage {
         handler = new Handler(Looper.getMainLooper());
         XposedBridge.log("UnlockAnim init");
         try {
-            style = app.getSharedPreferences("unlockanim", Context.MODE_PRIVATE).getInt("style", 0);
+            SharedPreferences sp = app.getSharedPreferences("unlockanim", Context.MODE_PRIVATE);
+            cfg = sp.getString("cfg", "style=" + sp.getInt("style", 0));
         } catch (Exception e) {
             XposedBridge.log("UnlockAnim prefs: " + e);
         }
@@ -176,11 +176,34 @@ public class Hook implements IXposedHookLoadPackage {
                 }
             }
         }, f);
+        // the settings screen asks for the real desktop to draw its preview
+        BroadcastReceiver snapshot = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                if (launcher == null) return;
+                try {
+                    View decor = launcher.getWindow().getDecorView();
+                    List<View> views = new ArrayList<View>();
+                    collect(decor, decor.getWidth(), decor.getHeight(), views);
+                    if (views.isEmpty()) return;
+                    c.sendBroadcast(Snapshot.capture(decor, views).putExtra("token", i.getLongExtra("token", 0)));
+                } catch (Throwable t) {
+                    XposedBridge.log("UnlockAnim snapshot failed: " + t);
+                }
+            }
+        };
+        try {
+            Context.class.getMethod("registerReceiver", BroadcastReceiver.class, IntentFilter.class,
+                    String.class, Handler.class, int.class)
+                    .invoke(app, snapshot, new IntentFilter(Snapshot.REQUEST),
+                            SettingsActivity.PERMISSION, null, 2);
+        } catch (Exception e) {
+            XposedBridge.log("UnlockAnim snapshot receiver failed: " + e);
+        }
         BroadcastReceiver early = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
                 int d = i.getIntExtra("delay", 150);
-                style = i.getIntExtra("style", 0);
-                c.getSharedPreferences("unlockanim", Context.MODE_PRIVATE).edit().putInt("style", style).apply();
+                cfg = i.getStringExtra("cfg");
+                c.getSharedPreferences("unlockanim", Context.MODE_PRIVATE).edit().putString("cfg", cfg).apply();
                 holdUntil = SystemClock.uptimeMillis() + d;
                 handler.postDelayed(new Runnable() {
                     public void run() { play(true); }
@@ -218,99 +241,11 @@ public class Hook implements IXposedHookLoadPackage {
         if (launcher == null) return;
         if (anim != null) anim.end();
         hidden.clear();
-        collect(launcher.getWindow().getDecorView());
+        View decor = launcher.getWindow().getDecorView();
+        collect(decor, decor.getWidth(), decor.getHeight(), hidden);
         for (View v : hidden) { v.animate().cancel(); v.setAlpha(0f); }
         prepared = true;
         XposedBridge.log("UnlockAnim prepare, views=" + hidden.size());
-    }
-
-    // the whole desktop grows from the centre, edges and dock appear first
-    private void playPixel() {
-        View decor = launcher.getWindow().getDecorView();
-        float cx = decor.getWidth() / 2f, cy = decor.getHeight() / 2f;
-        float max = Math.max(1f, (float) Math.hypot(cx, cy));
-        final int n = hidden.size();
-        final View[] views = hidden.toArray(new View[n]);
-        final float[][] base = new float[n][];
-        int[] pos = new int[2];
-        for (int i = 0; i < n; i++) {
-            View v = views[i];
-            v.getLocationInWindow(pos);
-            float dx = pos[0] + v.getWidth() / 2f - cx, dy = pos[1] + v.getHeight() / 2f - cy;
-            float d = Math.min(1f, (float) Math.hypot(dx, dy) / (max * 0.8f));
-            base[i] = new float[] {v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
-                    v.getScaleY(), dx, dy, (1f - d) * 130f};
-            unclip(v);
-        }
-        anim = ValueAnimator.ofFloat(0f, 600f);
-        anim.setDuration(600);
-        anim.setInterpolator(new LinearInterpolator());
-        anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            public void onAnimationUpdate(ValueAnimator a) {
-                float ms = (Float) a.getAnimatedValue();
-                float left = 1f - ms / 600f;
-                float s = 1f - 0.38f * left * left * left;
-                for (int i = 0; i < n; i++) {
-                    float[] b = base[i];
-                    View v = views[i];
-                    v.setTranslationX(b[0] + b[4] * (s - 1f));
-                    v.setTranslationY(b[1] + b[5] * (s - 1f));
-                    v.setScaleX(b[2] * s);
-                    v.setScaleY(b[3] * s);
-                    v.setAlpha(Math.max(0f, Math.min(1f, (ms - b[6]) / 80f)));
-                }
-            }
-        });
-        anim.start();
-    }
-
-    // iOS: icons fly in from beyond the screen on a soft spring, the dock rises from below
-    private void playIos() {
-        View decor = launcher.getWindow().getDecorView();
-        float cx = decor.getWidth() / 2f, cy = decor.getHeight() / 2f;
-        final float h = Math.max(1, decor.getHeight());
-        float max = Math.max(1f, (float) Math.hypot(cx, cy));
-        final int n = hidden.size();
-        final View[] views = hidden.toArray(new View[n]);
-        final float[][] base = new float[n][];
-        int[] pos = new int[2];
-        for (int i = 0; i < n; i++) {
-            View v = views[i];
-            v.getLocationInWindow(pos);
-            float dx = pos[0] + v.getWidth() / 2f - cx, dy = pos[1] + v.getHeight() / 2f - cy;
-            float d = Math.min(1f, (float) Math.hypot(dx, dy) / max);
-            boolean dock = dy + cy > h * 13f / 16f;
-            base[i] = new float[] {v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
-                    v.getScaleY(), dx, dy, d * 60f, dock ? 1f : 0f};
-            unclip(v);
-        }
-        anim = ValueAnimator.ofFloat(0f, 700f);
-        anim.setDuration(700);
-        anim.setInterpolator(new LinearInterpolator());
-        anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            public void onAnimationUpdate(ValueAnimator a) {
-                float ms = (Float) a.getAnimatedValue();
-                for (int i = 0; i < n; i++) {
-                    float[] b = base[i];
-                    View v = views[i];
-                    float t = Math.max(0f, ms - b[6]);
-                    // critically damped spring: what is left of the way, 1 -> 0
-                    float x = t / 75f;
-                    float left = ms >= 700f ? 0f : (float) ((1f + x) * Math.exp(-x));
-                    if (b[7] > 0f) {
-                        v.setTranslationY(b[1] + h * 0.12f * left);
-                    } else {
-                        float s = 1f + 0.7f * left;
-                        v.setTranslationX(b[0] + b[4] * (s - 1f));
-                        v.setTranslationY(b[1] + b[5] * (s - 1f));
-                        v.setScaleX(b[2] * s);
-                        v.setScaleY(b[3] * s);
-                    }
-                    v.setAlpha(Math.min(1f, t / 160f));
-                }
-            }
-        });
-        anim.start();
     }
 
     // let icons be drawn outside their grid while they fly in
@@ -321,13 +256,19 @@ public class Hook implements IXposedHookLoadPackage {
         }
     }
 
-    private void collect(View v) {
+    private void collect(View v, int w, int h, List<View> out) {
         if (!(v instanceof ViewGroup)) return;
         ViewGroup g = (ViewGroup) v;
         boolean cells = g.getClass().getName().endsWith("ShortcutAndWidgetContainer");
+        // neighbour desktop pages are laid out too, just beyond the screen edge: leave them alone
+        if (cells && w > 0 && h > 0) {
+            float[] r = Snapshot.rect(g, g.getRootView());
+            float x = r[0] + r[2] / 2, y = r[1] + r[3] / 2;
+            if (x < 0 || x > w || y < 0 || y > h) return;
+        }
         for (int i = 0; i < g.getChildCount(); i++) {
-            if (cells) hidden.add(g.getChildAt(i));
-            else collect(g.getChildAt(i));
+            if (cells) out.add(g.getChildAt(i));
+            else collect(g.getChildAt(i), w, h, out);
         }
     }
 
@@ -341,57 +282,38 @@ public class Hook implements IXposedHookLoadPackage {
         if (!early && (k.isKeyguardLocked() || SystemClock.uptimeMillis() < holdUntil)) return;
         prepared = false;
         XposedBridge.log("UnlockAnim play, views=" + hidden.size());
-        if (style == 2) {
-            playIos();
-            return;
-        }
-        if (style == 1) {
-            playPixel();
-            return;
-        }
-        final int h = Math.max(1, launcher.getWindow().getDecorView().getHeight());
+        View decor = launcher.getWindow().getDecorView();
         final int n = hidden.size();
         final View[] views = hidden.toArray(new View[n]);
         final float[][] base = new float[n][];
-        int[] pos = new int[2];
-        int[] ys = new int[n];
-        TreeSet<Integer> rows = new TreeSet<Integer>();
-        for (int i = 0; i < n; i++) {
-            views[i].getLocationInWindow(pos);
-            // bucket by centre so icons of one row move together
-            ys[i] = (pos[1] + views[i].getHeight() / 2) * 16 / h;
-            rows.add(ys[i]);
-            unclip(views[i]);
-        }
-        List<Integer> order = new ArrayList<Integer>(rows);
+        float[][] centres = new float[n][];
         for (int i = 0; i < n; i++) {
             View v = views[i];
-            View decor = launcher.getWindow().getDecorView();
-            v.getLocationInWindow(pos);
-            float dx = decor.getWidth() / 2f - (pos[0] + v.getWidth() / 2f);
-            float dy = h / 2f - (pos[1] + v.getHeight() / 2f);
-            base[i] = new float[] {v.getTranslationY(), v.getScaleX(), v.getScaleY(), dy * PULL,
-                    order.indexOf(ys[i]) * ROW_DELAY, v.getTranslationX(), dx * PULL};
+            float[] r = Snapshot.rect(v, decor);
+            centres[i] = new float[] {r[0] + r[2] / 2, r[1] + r[3] / 2};
+            base[i] = new float[] {v.getTranslationX(), v.getTranslationY(), v.getScaleX(),
+                    v.getScaleY(), v.getRotation()};
+            unclip(v);
         }
-        final float total = DURATION + ROW_DELAY * Math.max(0, order.size() - 1);
-        final Interpolator land = new OvershootInterpolator(0.7f);
+        final Motion motion = new Motion(Config.decode(cfg), decor.getWidth(), decor.getHeight(), centres);
+        final Motion.Frame f = new Motion.Frame();
+        final float total = motion.duration();
         anim = ValueAnimator.ofFloat(0f, total);
-        anim.setDuration((long) total);
+        anim.setDuration(motion.duration());
         anim.setInterpolator(new LinearInterpolator());
         anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             public void onAnimationUpdate(ValueAnimator a) {
                 float ms = (Float) a.getAnimatedValue();
                 for (int i = 0; i < n; i++) {
+                    motion.frame(i, ms, f);
                     float[] b = base[i];
                     View v = views[i];
-                    float t = Math.max(0f, Math.min(1f, (ms - b[4]) / DURATION));
-                    float p = land.getInterpolation(t);
-                    float s = 1f + (START_SCALE - 1f) * (1f - Math.min(1f, p));
-                    v.setTranslationY(b[0] + b[3] * (1f - p));
-                    v.setTranslationX(b[5] + b[6] * (1f - p));
-                    v.setScaleX(b[1] * s);
-                    v.setScaleY(b[2] * s);
-                    v.setAlpha(Math.min(1f, t * DURATION / FADE));
+                    v.setTranslationX(b[0] + f.x);
+                    v.setTranslationY(b[1] + f.y);
+                    v.setScaleX(b[2] * f.scale);
+                    v.setScaleY(b[3] * f.scale);
+                    v.setRotation(b[4] + f.rotation);
+                    v.setAlpha(f.alpha);
                 }
             }
         });

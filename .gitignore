@@ -1,2 +1,3 @@
-*.jks
 build/
+*.jks
+*.apk
