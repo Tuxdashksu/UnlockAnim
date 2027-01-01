@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.tuxdash.unlockanim" android:versionCode="17" android:versionName="1.0.0">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.tuxdash.unlockanim" android:versionCode="18" android:versionName="1.1">
   <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34"/>
   <permission android:name="com.tuxdash.unlockanim.CONFIG" android:protectionLevel="signature"/>
   <uses-permission android:name="com.tuxdash.unlockanim.CONFIG"/>

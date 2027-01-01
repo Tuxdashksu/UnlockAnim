@@ -10,6 +10,19 @@ final class Motion {
         float x, y, scale, alpha, rotation; // x, y are offsets from the resting place
     }
 
+    // the built-in Pixel and iOS styles are David's presets
+    private static final String PIXEL = "style=3;duration=500;wave=130;order=4;easing=5;scale=0;"
+            + "spread=25;shiftX=0;shiftY=0;rotate=5;fade=150;dock=0;x1=37;y1=105;x2=16;y2=101;";
+    private static final String IOS = "style=3;duration=475;wave=424;order=1;easing=5;scale=300;"
+            + "spread=300;shiftX=0;shiftY=100;rotate=0;fade=498;dock=0;x1=13;y1=96;x2=43;y2=99;";
+
+    private static Config resolve(Config config) {
+        if (config.style != Config.PIXEL && config.style != Config.IOS) return config;
+        Config built = Config.decode(config.style == Config.PIXEL ? PIXEL : IOS);
+        built.speed = config.speed;
+        return built;
+    }
+
     private final Config c;
     private final float w, h;
     private final float[] dx, dy, delay; // dx, dy: icon centre relative to screen centre
@@ -18,7 +31,7 @@ final class Motion {
 
     /** centres[i] = {x, y} of icon i inside a w x h screen. */
     Motion(Config config, float width, float height, float[][] centres) {
-        c = config;
+        c = resolve(config);
         w = Math.max(1f, width);
         h = Math.max(1f, height);
         int n = centres.length;
@@ -43,12 +56,6 @@ final class Motion {
         for (int i = 0; i < n; i++) {
             float dist = (float) Math.hypot(dx[i], dy[i]);
             switch (c.style) {
-                case Config.PIXEL:
-                    delay[i] = (1f - Math.min(1f, dist / (max * 0.8f))) * 130f;
-                    break;
-                case Config.IOS:
-                    delay[i] = Math.min(1f, dist / max) * 60f;
-                    break;
                 case Config.CUSTOM:
                     delay[i] = c.wave * key(i, Collections.binarySearch(rows, row[i]), rows.size(),
                             Collections.binarySearch(cols, col[i]), cols.size(), dist / max);
@@ -58,9 +65,7 @@ final class Motion {
             }
             longest = Math.max(longest, delay[i]);
         }
-        if (c.style == Config.PIXEL) length = 600;
-        else if (c.style == Config.IOS) length = 700;
-        else if (c.style == Config.CUSTOM) length = c.duration + longest;
+        if (c.style == Config.CUSTOM) length = c.duration + longest;
         else length = 520 + longest;
     }
 
@@ -91,27 +96,7 @@ final class Motion {
         f.x = f.y = f.rotation = 0;
         f.scale = f.alpha = 1;
         if (done) return;
-        if (c.style == Config.PIXEL) {
-            float left = 1f - ms / 600f;
-            float s = 1f - 0.38f * left * left * left;
-            f.x = dx[i] * (s - 1f);
-            f.y = dy[i] * (s - 1f);
-            f.scale = s;
-            f.alpha = clamp((ms - delay[i]) / 80f);
-        } else if (c.style == Config.IOS) {
-            float t = Math.max(0f, ms - delay[i]);
-            float x = t / 75f; // critically damped spring
-            float left = (float) ((1f + x) * Math.exp(-x));
-            if (dock[i]) {
-                f.y = h * 0.12f * left;
-            } else {
-                float s = 1f + 0.7f * left;
-                f.x = dx[i] * (s - 1f);
-                f.y = dy[i] * (s - 1f);
-                f.scale = s;
-            }
-            f.alpha = Math.min(1f, t / 160f);
-        } else if (c.style == Config.CUSTOM) {
+        if (c.style == Config.CUSTOM) {
             float passed = ms - delay[i];
             float p = ease(clamp(passed / c.duration));
             float left = 1f - p;

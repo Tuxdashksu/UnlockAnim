@@ -1,6 +1,6 @@
 package com.tuxdash.unlockanim;
 
-import android.animation.ValueAnimator;
+import android.view.Choreographer;
 import android.app.Activity;
 import android.app.Application;
 import android.app.Instrumentation;
@@ -11,7 +11,6 @@ import android.os.SystemClock;
 import android.app.KeyguardManager;
 import android.content.*;
 import android.view.*;
-import android.view.animation.*;
 import de.robv.android.xposed.*;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
 import java.util.ArrayList;
@@ -19,7 +18,8 @@ import java.util.List;
 
 public class Hook implements IXposedHookLoadPackage {
     static final long HIDE_DELAY = 1200;
-    private ValueAnimator anim;
+    private static final float MAX_STEP = 25f; // ms of animation per screen frame at most
+    private Runnable finish; // jumps the running animation to its end
 
     private Activity launcher;
     private boolean prepared;
@@ -33,7 +33,7 @@ public class Hook implements IXposedHookLoadPackage {
             return;
         }
         if (!"com.android.launcher3".equals(p.packageName)) return;
-        XposedBridge.log("UnlockAnim 1.0.0 loaded");
+        XposedBridge.log("UnlockAnim 1.1 loaded");
         // Instrumentation is called by the framework, so this can't be inlined into app code
         XposedBridge.hookAllMethods(Instrumentation.class, "callApplicationOnCreate", new XC_MethodHook() {
             @Override protected void afterHookedMethod(MethodHookParam m) {
@@ -239,7 +239,7 @@ public class Hook implements IXposedHookLoadPackage {
 
     private void prepare() {
         if (launcher == null) return;
-        if (anim != null) anim.end();
+        if (finish != null) finish.run();
         hidden.clear();
         View decor = launcher.getWindow().getDecorView();
         collect(decor, decor.getWidth(), decor.getHeight(), hidden);
@@ -298,12 +298,28 @@ public class Hook implements IXposedHookLoadPackage {
         final Motion motion = new Motion(Config.decode(cfg), decor.getWidth(), decor.getHeight(), centres);
         final Motion.Frame f = new Motion.Frame();
         final float total = motion.duration();
-        anim = ValueAnimator.ofFloat(0f, total);
-        anim.setDuration(motion.duration());
-        anim.setInterpolator(new LinearInterpolator());
-        anim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            public void onAnimationUpdate(ValueAnimator a) {
-                float ms = (Float) a.getAnimatedValue();
+        final int[] layers = new int[n];
+        for (int i = 0; i < n; i++) {
+            // draw each icon once into a GPU layer, then only move and fade that texture
+            layers[i] = views[i].getLayerType();
+            views[i].setLayerType(View.LAYER_TYPE_HARDWARE, null);
+            views[i].buildLayer();
+        }
+        final Runnable draw = new Runnable() {
+            float elapsed;
+            long last;
+            final Choreographer.FrameCallback tick = new Choreographer.FrameCallback() {
+                public void doFrame(long nanos) {
+                    // a dropped frame slows the animation a little instead of skipping part of it
+                    if (last != 0) elapsed += Math.min(MAX_STEP, (nanos - last) / 1000000f);
+                    last = nanos;
+                    apply(elapsed);
+                    if (elapsed < total) Choreographer.getInstance().postFrameCallback(this);
+                    else end();
+                }
+            };
+
+            private void apply(float ms) {
                 for (int i = 0; i < n; i++) {
                     motion.frame(i, ms, f);
                     float[] b = base[i];
@@ -316,7 +332,28 @@ public class Hook implements IXposedHookLoadPackage {
                     v.setAlpha(f.alpha);
                 }
             }
-        });
-        anim.start();
+
+            private void end() {
+                Choreographer.getInstance().removeFrameCallback(tick);
+                apply(total);
+                for (int i = 0; i < n; i++) views[i].setLayerType(layers[i], null);
+                finish = null;
+            }
+
+            // first call starts, a second one cuts the animation short
+            private boolean started;
+
+            public void run() {
+                if (started) {
+                    end();
+                    return;
+                }
+                started = true;
+                apply(0);
+                Choreographer.getInstance().postFrameCallback(tick);
+            }
+        };
+        finish = draw;
+        draw.run();
     }
 }

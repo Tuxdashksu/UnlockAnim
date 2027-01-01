@@ -16,7 +16,11 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.*;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.Arrays;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -36,6 +40,10 @@ public class SettingsActivity extends Activity {
     private LinearLayout options;
     private Snapshot cached;
     private boolean useHome, useWallpaper;
+    private static final int EXPORT = 1, IMPORT = 2, HISTORY = 50;
+    private final ArrayList<String[]> history = new ArrayList<String[]>();
+    private String[] current;
+    private TextView undo;
     private final long token = new java.util.Random().nextLong();
     private final BroadcastReceiver snapshots = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -73,9 +81,20 @@ public class SettingsActivity extends Activity {
         root.setBackgroundColor(md.surface);
         root.setFitsSystemWindows(true);
 
-        TextView title = text("Unlock Anim", 22, md.onSurface);
-        title.setPadding(md.px(24), md.px(16), md.px(24), md.px(4));
-        root.addView(title);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(md.px(24), md.px(12), md.px(16), md.px(4));
+        bar.addView(text("Unlock Anim", 22, md.onSurface), new LinearLayout.LayoutParams(0, -2, 1f));
+        undo = text(tr("↶ Отменить", "↶ Undo"), 14, md.onSecondary);
+        undo.setTypeface(Md.medium());
+        undo.setGravity(Gravity.CENTER);
+        undo.setPadding(md.px(16), md.px(8), md.px(16), md.px(8));
+        undo.setBackground(md.pressable(md.secondary, 20, md.onSecondary));
+        undo.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { undo(); }
+        });
+        bar.addView(undo);
+        root.addView(bar);
 
         // the preview stays on screen while the controls scroll under it
         preview = new PreviewView(this);
@@ -104,8 +123,54 @@ public class SettingsActivity extends Activity {
         scroll.addView(panel);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
         setContentView(root);
+        // the history survives a theme change or rotation
+        if (b != null) {
+            for (int i = 0; b.getStringArray("undo" + i) != null; i++) history.add(b.getStringArray("undo" + i));
+        }
+        current = state();
+        updateUndo();
         build();
         preview.show(config);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        for (int i = 0; i < history.size(); i++) out.putStringArray("undo" + i, history.get(i));
+    }
+
+    // everything undo can bring back
+    private String[] state() {
+        return new String[] {config.encode(), String.valueOf(delay), String.valueOf(ripple),
+                prefs.getString("presets", "[]")};
+    }
+
+    // called after every finished change
+    private void record() {
+        String[] now = state();
+        if (Arrays.equals(now, current)) return;
+        history.add(current);
+        if (history.size() > HISTORY) history.remove(0);
+        current = now;
+        updateUndo();
+    }
+
+    private void updateUndo() {
+        undo.setEnabled(!history.isEmpty());
+        undo.setAlpha(history.isEmpty() ? 0.4f : 1f);
+    }
+
+    private void undo() {
+        if (history.isEmpty()) return;
+        String[] old = history.remove(history.size() - 1);
+        config = Config.decode(old[0]);
+        delay = Integer.parseInt(old[1]);
+        ripple = Boolean.parseBoolean(old[2]);
+        prefs.edit().putString("presets", old[3]).apply();
+        current = old;
+        updateUndo();
+        rebuild();
+        preview.show(config);
+        send();
     }
 
     private void previewOptions() {
@@ -407,6 +472,105 @@ public class SettingsActivity extends Activity {
         button(card, tr("Сохранить как пресет", "Save as preset"), false, new View.OnClickListener() {
             public void onClick(View v) { askName(); }
         });
+        LinearLayout row = new LinearLayout(this);
+        row.addView(half(tr("Экспорт", "Export"), new View.OnClickListener() {
+            public void onClick(View v) { exportPresets(); }
+        }), new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(0, -2, 1f);
+        right.leftMargin = md.px(8);
+        row.addView(half(tr("Импорт", "Import"), new View.OnClickListener() {
+            public void onClick(View v) { importPresets(); }
+        }), right);
+        card.addView(row, below(8));
+    }
+
+    private TextView half(String name, View.OnClickListener l) {
+        TextView t = text(name, 14, md.primary);
+        t.setTypeface(Md.medium());
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(md.px(12), md.px(10), md.px(12), md.px(10));
+        GradientDrawable body = md.shape(0, 24);
+        body.setStroke(md.px(1), md.outline);
+        t.setBackground(new RippleDrawable(ColorStateList.valueOf((md.primary & 0xFFFFFF) | 0x33000000),
+                body, md.shape(-1, 24)));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    // the system file picker, so no storage permission is needed
+    private void exportPresets() {
+        if (presets().length() == 0) {
+            toast(tr("Нечего экспортировать", "Nothing to export"));
+            return;
+        }
+        pick(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
+                .putExtra(Intent.EXTRA_TITLE, "unlockanim-presets.json"), EXPORT);
+    }
+
+    private void importPresets() {
+        pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*"), IMPORT);
+    }
+
+    private void pick(Intent i, int request) {
+        try {
+            startActivityForResult(i.addCategory(Intent.CATEGORY_OPENABLE), request);
+        } catch (ActivityNotFoundException e) {
+            toast(tr("Нет приложения для выбора файлов", "No file picker found"));
+        }
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        if (result != RESULT_OK || data == null || data.getData() == null) return;
+        try {
+            if (request == EXPORT) {
+                String json = new JSONObject().put("app", "UnlockAnim").put("presets", presets()).toString(2);
+                try (OutputStream out = getContentResolver().openOutputStream(data.getData(), "wt")) {
+                    out.write(json.getBytes("UTF-8"));
+                }
+                toast(tr("Пресеты сохранены", "Presets exported"));
+            } else if (request == IMPORT) {
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                try (InputStream in = getContentResolver().openInputStream(data.getData())) {
+                    byte[] buffer = new byte[8192];
+                    for (int n; (n = in.read(buffer)) > 0; ) {
+                        bytes.write(buffer, 0, n);
+                        if (bytes.size() > 1 << 20) throw new IOException("file too big");
+                    }
+                }
+                merge(new JSONObject(bytes.toString("UTF-8")).getJSONArray("presets"));
+            }
+        } catch (Exception e) {
+            android.util.Log.w("UnlockAnim", "presets file failed", e);
+            toast(request == EXPORT ? tr("Не удалось сохранить файл", "Couldn't save the file")
+                    : tr("Это не файл пресетов UnlockAnim", "Not an UnlockAnim presets file"));
+        }
+    }
+
+    // imported presets replace ones with the same name, the rest are added
+    private void merge(JSONArray incoming) throws JSONException {
+        JSONArray list = presets();
+        int count = 0;
+        for (int k = 0; k < incoming.length() && list.length() < 100; k++) {
+            JSONObject o = incoming.optJSONObject(k);
+            if (o == null) continue;
+            String name = o.optString("name").trim(), cfg = o.optString("cfg");
+            if (name.length() == 0 || cfg.length() == 0) continue;
+            if (name.length() > 32) name = name.substring(0, 32);
+            int at = list.length();
+            for (int i = 0; i < list.length(); i++) {
+                if (name.equals(list.optJSONObject(i).optString("name"))) at = i;
+            }
+            Config c = Config.decode(cfg);
+            c.style = Config.CUSTOM;
+            list.put(at, new JSONObject().put("name", name).put("cfg", c.encode()));
+            count++;
+        }
+        store(list);
+        toast(tr("Импортировано: ", "Imported: ") + count);
+    }
+
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
     }
 
     private void askName() {
@@ -462,6 +626,7 @@ public class SettingsActivity extends Activity {
 
     private void store(JSONArray list) {
         prefs.edit().putString("presets", list.toString()).apply();
+        record();
         rebuild();
     }
 
@@ -670,6 +835,7 @@ public class SettingsActivity extends Activity {
     }
 
     private void send() {
+        record();
         String cfg = config.encode();
         prefs.edit().putBoolean("hide_ripple", !ripple).putInt("delay", delay).putString("cfg", cfg).apply();
         sendBroadcast(new Intent(ACTION).setPackage("com.android.systemui")

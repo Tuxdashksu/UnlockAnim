@@ -35,6 +35,10 @@ final class Config {
         return s.toString();
     }
 
+    private static int in(int v, int min, int max) {
+        return Math.max(min, Math.min(max, v));
+    }
+
     static Config decode(String s) {
         Config c = new Config();
         if (s == null) return c;
@@ -51,24 +55,25 @@ final class Config {
                 }
             }
         }
-        c.style = v[0];
-        c.speed = Math.max(25, v[1]);
-        c.duration = Math.max(100, v[2]);
-        c.wave = v[3];
-        c.order = v[4];
-        c.easing = v[5];
-        c.scale = v[6];
-        c.spread = v[7];
-        c.shiftX = v[8];
-        c.shiftY = v[9];
-        c.rotate = v[10];
-        c.fade = Math.max(1, v[11]);
-        c.dock = v[12];
+        // presets can come from someone else's file: keep everything inside the slider ranges
+        c.style = in(v[0], 0, 3);
+        c.speed = in(v[1], 25, 300);
+        c.duration = in(v[2], 100, 1500);
+        c.wave = in(v[3], 0, 800);
+        c.order = in(v[4], 0, 6);
+        c.easing = in(v[5], 0, 5);
+        c.scale = in(v[6], 0, 300);
+        c.spread = in(v[7], 0, 300);
+        c.shiftX = in(v[8], -100, 100);
+        c.shiftY = in(v[9], -100, 100);
+        c.rotate = in(v[10], -360, 360);
+        c.fade = in(v[11], 25, 600);
+        c.dock = in(v[12], 0, 1);
         // x must stay inside 0..100, otherwise the curve goes back in time
-        c.x1 = Math.max(0, Math.min(100, v[13]));
-        c.y1 = v[14];
-        c.x2 = Math.max(0, Math.min(100, v[15]));
-        c.y2 = v[16];
+        c.x1 = in(v[13], 0, 100);
+        c.y1 = in(v[14], -60, 180);
+        c.x2 = in(v[15], 0, 100);
+        c.y2 = in(v[16], -60, 180);
         return c;
     }
 }
